@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>Потужный Зомби Шутер v5.8 — Hard Fix</title>
+    <style>
+        body { background: #1a1a1a; color: white; font-family: sans-serif; text-align: center; margin: 20px; }
+        .auth-box, .menu-box { background: #2d2d2d; padding: 15px; border-radius: 8px; max-width: 650px; margin: 10px auto; border: 2px solid #7b2cbf; box-sizing: border-box; }
+        input, button { padding: 8px; margin: 5px; border-radius: 4px; border: none; font-size: 14px; font-weight: bold; }
+        button { background: #7b2cbf; color: white; cursor: pointer; }
+        button:hover { background: #9d4edd; }
+        canvas { background: #333; border: 3px solid #7b2cbf; display: block; margin: 15px auto; max-width: 100%; height: auto; }
+        .shop-btn { background: #ffb703; color: black; min-width: 130px; }
+        .shop-btn:hover { background: #ffcd56; }
+        .owned-btn { background: #00f5d4 !important; color: black !important; }
+        .active-btn { background: #9b5de5 !important; color: white !important; border: 2px solid white; }
+        .shop-container { display: flex; flex-wrap: wrap; justify-content: center; gap: 5px; margin-top: 10px; }
+        .promo-box { border-top: 1px solid #444; margin-top: 10px; padding-top: 10px; }
+    </style>
+</head>
+<body>
+
+    <div id="authDiv" class="auth-box">
+        <h3>Вход / Регистрация</h3>
+        <input type="text" id="user" placeholder="Ник">
+        <input type="password" id="pass" placeholder="Пароль">
+        <button onclick="login()">Войти</button>
+        <span id="err" style="color:#ff0054; margin-left:10px;"></span>
+    </div>
+
+    <div id="mainDiv" class="menu-box" style="display:none;">
+        <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #444; padding-bottom: 8px;">
+            <span id="nameLabel">Игрок: </span>
+            <div>
+                <span>Монеты: <b id="money" style="color:#ffb703; font-size: 16px;">0</b> ⛃</span> | 
+                <span>Убийства: <b id="killsLabel" style="color:#ff0054; font-size: 16px;">0</b> 💀</span>
+            </div>
+            <button onclick="logout()" style="background:#555; margin:0;">Выйти</button>
+        </div>
+        
+        <div style="margin-top: 10px;">
+            <button id="pauseBtn" onclick="togglePause()" style="background:#ff0054; font-size: 16px; padding: 10px 20px; width: 100%;">ПАУЗА / СТОП ИГРУ</button>
+        </div>
+
+        <div class="promo-box">
+            <input type="text" id="promoInput" placeholder="Промокод">
+            <button onclick="checkPromo()" style="background: #70e000; color: black;">ОК</button>
+            <div id="promoMsg" style="font-size: 13px; margin-top: 3px;"></div>
+        </div>
+
+        <h4 style="margin: 15px 0 5px 0; color:#9d4edd;">ПЕРСОНАЖИ</h4>
+        <div class="shop-container" id="shopList"></div>
+        
+        <div style="margin-top: 12px; font-size: 16px; font-weight: bold; color: #70e000;" id="hpLabel">Жизни: 2</div>
+    </div>
+
+    <canvas id="canvas" width="600" height="300" style="display:none;"></canvas>
+
+<script>
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+
+const playersConfig = {
+    def: { color: '#00f5d4', hp: 2, rate: 400, name: 'Обычный', price: 0, secret: false },
+    fast: { color: '#ff0054', hp: 2, rate: 160, name: 'Скорострел', price: 50, secret: false },
+    tank: { color: '#ffb703', hp: 5, rate: 550, name: 'Танк', price: 80, secret: false },
+    vampire: { color: '#a01a58', hp: 3, rate: 300, name: 'Вампир 🧛', price: 160, secret: false },
+    flash: { color: '#ffea00', hp: 2, rate: 80, name: 'Флэш ⚡', price: 200, secret: false },
+    sniper: { color: '#023e8a', hp: 3, rate: 800, name: 'Снайпер', price: 120, secret: false },
+    god: { color: '#e0aaff', hp: 6, rate: 100, name: 'Потужный', price: 250, secret: false },
+    clone: { color: '#4cc9f0', hp: 3, rate: 300, name: 'Двойник 👥', price: 0, secret: true },
+    sodoom: { color: '#7209b7', hp: 4, rate: 250, name: 'Sodoom 👿', price: 0, secret: true }
+};
+
+let curUser = null;
+let db = {};
+
+// Безопасная инициализация базы данных
+try {
+    let saved = localStorage.getItem('z_users_pure_v57');
+    if (saved) db = JSON.parse(saved);
+    if (typeof db !== 'object' || db === null) db = {};
+} catch(e) {
+    db = {};
+    localStorage.removeItem('z_users_pure_v57');
+}
+
+let zombies = [], bullets = [], lastShot = 0, hp = 2, coins = 0, totalKills = 0, roundKills = 0;
+let loop = null, spawn = null, cloneTimer = null;
+let isPaused = false, activeClone = null;
+
+window.onload = function() {
+    try {
+        let savedSession = localStorage.getItem('current_z_user_pure_v57');
+        if(savedSession && db[savedSession]) {
+            curUser = savedSession;
+            showGameUI();
+        }
+    } catch(e) { console.log("Ошибка сессии"); }
+}
+
+function login() {
+    let u = document.getElementById('user').value.trim().replace(/[^a-zA-Z0-9_а-яА-Я]/g, "");
+    let p = document.getElementById('pass').value.trim();
+    if(!u || !p) { document.getElementById('err').innerText = 'Заполни поля!'; return; }
+    
+    if(db[u]) {
+        if(db[u].p !== p) { document.getElementById('err').innerText = 'Неверный пароль!'; return; }
+    } else {
+        db[u] = { p: p, coins: 0, kills: 0, unlocked: ['def'], active: 'def' };
+        saveDB();
+    }
+    curUser = u;
+    localStorage.setItem('current_z_user_pure_v57', curUser);
+    document.getElementById('err').innerText = '';
+    showGameUI();
+}
+
+function logout() {
+    stopTimers();
+    curUser = null;
+    localStorage.removeItem('current_z_user_pure_v57');
+    document.getElementById('authDiv').style.display = 'block';
+    document.getElementById('mainDiv').style.display = 'none';
+    canvas.style.display = 'none';
+    isPaused = false;
+}
+
+function showGameUI() {
+    document.getElementById('authDiv').style.display = 'none';
+    document.getElementById('mainDiv').style.display = 'block';
+    canvas.style.display = 'block';
+    isPaused = false;
+    document.getElementById('pauseBtn').innerText = "ПАУЗА / СТОП ИГРУ";
+    document.getElementById('pauseBtn').style.background = "#ff0054";
+    document.getElementById('promoMsg').innerText = "";
+    renderShop();
+    startRound();
+}
+
+function startRound() {
+    let data = db[curUser];
+    if (!data) return;
+    hp = playersConfig[data.active].hp;
+    coins = data.coins;
+    totalKills = data.kills || 0;
+    roundKills = 0;
+    zombies = []; bullets = []; activeClone = null;
+    
+    document.getElementById('nameLabel').innerText = `Игрок: ${curUser}`;
+    document.getElementById('money').innerText = coins;
+    document.getElementById('killsLabel').innerText = totalKills;
+    document.getElementById('hpLabel').innerText = `Жизни: ${hp}`;
+
+    stopTimers();
+    loop = setInterval(update, 1000/60);
+    
+    spawn = setInterval(() => {
+        if (isPaused) return;
+        let rand = Math.random();
+        let zType = { type: 'normal', color: '#70e000', hp: 1, s: Math.random()*0.8 + 1, size: 25, reward: 5 };
+        
+        if (data.active === 'sodoom' && Math.random() < 0.4) {
+            zType = { type: 'demon', color: '#b7094c', hp: 1, s: 1.5, size: 26, reward: 15 };
+        } else {
+            if (rand > 0.8) {
+                zType = { type: 'fast', color: '#ff0054', hp: 1, s: Math.random()*1 + 2.2, size: 20, reward: 7 };
+            } else if (rand > 0.6) {
+                zType = { type: 'tank', color: '#ffb703', hp: 3, s: 0.6, size: 40, reward: 15 };
+            }
+        }
+        zombies.push({ x: canvas.width, y: Math.random()*(canvas.height - zType.size - 20) + 10, ...zType });
+    }, 1200);
+
+    if (data.active === 'clone') {
+        cloneTimer = setInterval(() => {
+            if (isPaused) return;
+            activeClone = { x: 35, y: 80, lastShot: 0 };
+            setTimeout(() => { activeClone = null; }, 4000);
+        }, 10000);
+    }
+}
+
+function stopTimers() { clearInterval(loop); clearInterval(spawn); clearInterval(cloneTimer); }
+
+function togglePause() {
+    isPaused = !isPaused;
+    let btn = document.getElementById('pauseBtn');
+    if(isPaused) {
+        btn.innerText = "ПРОДОЛЖИТЬ ИГРУ"; btn.style.background = "#70e000";
+    } else {
+        btn.innerText = "ПАУЗА / СТОП ИГРУ"; btn.style.background = "#ff0054";
+    }
+}
+
+function checkPromo() {
+    let input = document.getElementById('promoInput').value.trim();
+    let msg = document.getElementById('promoMsg');
+    let data = db[curUser];
+
+    if (input === 'zombieee') {
+        if (data.unlocked.includes('clone')) { msg.innerText = "Уже открыт!"; msg.style.color = "#ffb703"; } 
+        else { data.unlocked.push('clone'); data.active = 'clone'; saveDB(); renderShop(); startRound(); msg.innerText = "Открыт Двойник 👥"; msg.style.color = "#70e000"; }
+    } else if (input === 'Sodoom64') {
+        if (data.unlocked.includes('sodoom')) { msg.innerText = "Уже открыт!"; msg.style.color = "#ffb703"; } 
+        else { data.unlocked.push('sodoom'); data.active = 'sodoom'; saveDB(); renderShop(); startRound(); msg.innerText = "Открыт Sodoom 👿"; msg.style.color = "#70e000"; }
+    } else { msg.innerText = "Неверный код!"; msg.style.color = "#ff0054"; }
+    document.getElementById('promoInput').value = "";
+}
+
+function renderShop() {
+    let data = db[curUser];
+    let container = document.getElementById('shopList'); container.innerHTML = '';
+    for(let id in playersConfig) {
+        let p = playersConfig[id]; let isUnlocked = data.unlocked.includes(id); let isActive = data.active === id;
+        if (p.secret && !isUnlocked) continue;
+        let btnClass = "shop-btn"; let btnText = `${p.name} (${p.price}⛃)`;
+        if(isUnlocked) { btnClass += " owned-btn"; btnText = `Взять`; }
+        if(isActive) { btnClass += " active-btn"; btnText = `Выбран`; }
+        container.innerHTML += `<button class="${btnClass}" onclick="handleShopClick('${id}')" ${isActive?'disabled':''}>${btnText}</button>`;
+    }
+}
+
+function handleShopClick(id) {
+    if(!curUser) return;
+    let data = db[curUser]; let p = playersConfig[id];
+    if(data.unlocked.includes(id)) { data.active = id; } 
+    else if(data.coins >= p.price) { data.coins -= p.price; data.unlocked.push(id); data.active = id; } 
+    else { alert('Не хватает монет!'); return; }
+    saveDB(); renderShop(); startRound();
+}
+
+function saveDB() { 
+    try {
+        localStorage.setItem('z_users_pure_v57', JSON.stringify(db)); 
+    } catch(e) {}
+}
+
+canvas.addEventListener('click', shot);
+canvas.addEventListener('touchstart', (e) => { e.preventDefault(); shot(e.touches[0]); });
+
+function shot(e) {
+    if(!curUser || isPaused) return;
+    let rect = canvas.getBoundingClientRect();
+    let scaleX = canvas.width / rect.width;
+    let scaleY = canvas.height / rect.height;
+    let tx = (e.clientX - rect.left) * scaleX;
+    let ty = (e.clientY - rect.top) * scaleY;
+    
+    let data = db[curUser]; let now = Date.now();
+    if(now - lastShot < playersConfig[data.active].rate) return;
+    lastShot = now;
+    
+    let angle = Math.atan2(ty - 150, tx - 30);
+    let bSpeed = data.active === 'sniper' ? 14 : 7;
+    bullets.push({ x: 30, y: 150, vx: Math.cos(angle)*bSpeed, vy: Math.sin(angle)*bSpeed });
+}
+
+function update() {
+    if(isPaused) return;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    let data = db[curUser];
+
+    ctx.fillStyle = '#444'; ctx.fillRect(0, 0, 50, canvas.height);
+    ctx.fillStyle = playersConfig[data.active].color; ctx.fillRect(15, 135, 30, 30);
+
+    if (activeClone) {
+        ctx.fillStyle = 'rgba(76, 201, 240, 0.6)'; ctx.fillRect(activeClone.x, activeClone.y, 25, 25);
+        let now = Date.now();
+        if (now - activeClone.lastShot > 400 && zombies.length > 0) {
+            activeClone.lastShot = now; let target = zombies[0];
+            let angle = Math.atan2(target.y - activeClone.y, target.x - activeClone.x);
+            bullets.push({ x: activeClone.x, y: activeClone.y, vx: Math.cos(angle)*7, vy: Math.sin(angle)*7 });
+        }
+    }
+
+    ctx.fillStyle = '#fff';
+    for(let i=bullets.length-1; i>=0; i--) {
+        let b = bullets[i]; b.x += b.vx; b.y += b.vy; ctx.fillRect(b.x, b.y, 6, 6);
+        if(b.x > canvas.width || b.x < 0 || b.y > canvas.height || b.y < 0) bullets.splice(i,1);
+    }
+
+    for(let i=zombies.length-1; i>=0; i--) {
+        let z = zombies[i]; z.x -= z.s; ctx.fillStyle = z.color; ctx.fillRect(z.x, z.y, z.size, z.size);
+
+        if (z.type === 'tank' && z.hp > 0) {
+            ctx.fillStyle = 'red'; ctx.fillRect(z.x, z.y - 8, (z.size * z.hp) / 3, 4);
+        }
+
+        if(z.x <= 50) {
+            zombies.splice(i,1); hp--; document.getElementById('hpLabel').innerText = `Жизни: ${hp}`;
+            if(hp <= 0) {
+                stopTimers(); alert('Вы проиграли!'); startRound();
+            }
+            continue;
+        }
+
+        for(let j=bullets.length-1; j>=0; j--) {
+            let b = bullets[j];
+            if(b.x > z.x && b.x < z.x+z.size && b.y > z.y && b.y < z.y+z.size) {
+                bullets.splice(j,1); z.hp--;
+                if (z.hp <= 0) {
+                    zombies.splice(i,1); data.coins += z.reward; roundKills++; data.kills = (data.kills || 0) + 1;
+                    if (data.active === 'vampire' && roundKills % 15 === 0) {
+                        hp++; document.getElementById('hpLabel').innerText = `Жизни: ${hp}`;
+                    }
+                    saveDB();
+                    document.getElementById('money').innerText = data.coins;
+                    document.getElementById('killsLabel').innerText = data.kills;
+                }
+                break;
+            }
+        }
+    }
+}
+</script>
+</body>
+</html>
